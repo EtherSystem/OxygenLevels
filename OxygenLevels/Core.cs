@@ -152,7 +152,6 @@ namespace OxygenLevels
 
         private static void RegisterConsoleCommands()
         {
-            // You need to be at the last threshold to apply them naturally or they will get instant cured by the system
             uConsole.RegisterCommand("ams", new Action(() =>
             {
                 new AMSAffliction(AfflictionBodyArea.Head).Start();
@@ -1427,7 +1426,6 @@ namespace OxygenLevels
             }
         }
 
-        // Patches for altitude stamina effects
         [HarmonyPatch(typeof(PlayerMovement), nameof(PlayerMovement.AddSprintStamina), typeof(float))]
         internal static class PlayerMovement_AddSprintStamina_OxygenPatch
         {
@@ -1649,7 +1647,6 @@ namespace OxygenLevels
             }
         }
 
-        // Patch to keep the sprint bar visible while oxygen walking drain is active
         [HarmonyPatch(typeof(Panel_HUD), nameof(Panel_HUD.Update))]
         internal static class PanelHUD_Update_OxygenSprintBarPatch
         {
@@ -1659,7 +1656,6 @@ namespace OxygenLevels
             }
         }
 
-        // Patches to stop natural condition regen caused by AMS
         [HarmonyPatch(typeof(Condition), nameof(Condition.Update))]
         internal static class AMSHealthyConditionRecoveryPatch
         {
