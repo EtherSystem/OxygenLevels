@@ -1,6 +1,7 @@
 ﻿using AfflictionComponent.Components;
 using AfflictionComponent.Enums;
 using AfflictionComponent.Interfaces;
+using Newtonsoft.Json;
 using OxygenLevels.Resources.Localization;
 
 namespace OxygenLevels.Afflictions
@@ -16,15 +17,13 @@ namespace OxygenLevels.Afflictions
             private const string ICON = "OxygenLevels.Resources.Icons.Classic.AMS.png";
             private const string ALT_ICON = "OxygenLevels.Resources.Icons.Alt.AMS_ALT.png";
 
-            private float m_LastWholeMinute = -1f;
+            [JsonProperty] private float m_LastWholeMinute = -1f;
 
             private const float DRAIN_LOG_INTERVAL_MINUTES = 60f;
             private float m_DrainLogHpLoss = 0f;
             private float m_DrainLogMinutes = 0f;
 
             public InstanceType Type { get; set; } = InstanceType.Single;
-
-            public static bool IsAMSActive { get; private set; }
 
             public Tuple<string, int, int>[] RemedyItems { get; set; } = [];
             public Tuple<string, int, int>[] AltRemedyItems { get; set; } = [];
@@ -50,26 +49,15 @@ namespace OxygenLevels.Afflictions
                 FlushDrainLog();
 
                 var cameraStatus = GameManager.GetCameraStatusEffects();
-                if (cameraStatus != null)
-                {
-                    cameraStatus.m_TriggerHeadachePulse = false;
-                    cameraStatus.m_TriggerSuffocationPulse = false;
-                }
+                if (cameraStatus != null) cameraStatus.m_TriggerSuffocationPulse = false;
 
-                IsAMSActive = false;
                 m_LastWholeMinute = -1f;
             }
 
             public override void OnUpdate()
             {
-                IsAMSActive = true;
-
                 var cameraStatus = GameManager.GetCameraStatusEffects();
-                if (cameraStatus != null)
-                {
-                    cameraStatus.m_TriggerHeadachePulse = false;
-                    cameraStatus.m_TriggerSuffocationPulse = true;
-                }
+                if (cameraStatus != null) cameraStatus.m_TriggerSuffocationPulse = true;
 
                 ApplyHealthDrain();
             }
@@ -89,7 +77,7 @@ namespace OxygenLevels.Afflictions
 
                 float currentMinute = GetCurrentWholeMinute();
 
-                if (m_LastWholeMinute < 0f)
+                if (m_LastWholeMinute <= 0f)
                 {
                     m_LastWholeMinute = currentMinute;
                     return;

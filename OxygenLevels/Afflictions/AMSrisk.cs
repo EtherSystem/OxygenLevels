@@ -1,6 +1,7 @@
 ﻿using AfflictionComponent.Components;
 using AfflictionComponent.Enums;
 using AfflictionComponent.Interfaces;
+using Newtonsoft.Json;
 using OxygenLevels.Resources.Localization;
 using static OxygenLevels.Afflictions.AMS;
 
@@ -23,8 +24,8 @@ namespace OxygenLevels.Afflictions
                 return;
             }
 
-            private float m_RiskValue = 0f;
-            private float m_LastUpdateTime;
+            [JsonProperty] private float m_RiskValue = 0f;
+            [JsonProperty] private float m_LastUpdateTime;
             public bool Risk { get; set; } = true;
 
             public Tuple<string, int, int>[] RemedyItems { get; set; } = [];
@@ -53,8 +54,6 @@ namespace OxygenLevels.Afflictions
             {
                 if (Risk)
                 {
-                    var cameraStatus = GameManager.GetCameraStatusEffects();
-
                     if (GetRiskValue() >= 100)
                     {
                         Cure(false);
@@ -68,19 +67,18 @@ namespace OxygenLevels.Afflictions
                         return;
                     }
                     UpdateRiskValue();
-
-                    if (cameraStatus != null)
-                    {
-                        cameraStatus.m_TriggerHeadachePulse = true;
-                        cameraStatus.m_TriggerSuffocationPulse = false;
-                    }
                 }
             }
             public void UpdateRiskValue()
             {
                 var currentTime = GameManager.GetTimeOfDayComponent().GetHoursPlayedNotPaused();
-                var elapsedTime = currentTime - m_LastUpdateTime;
+                if (m_LastUpdateTime <= 0f || !Core.IsUnpreparedInInsufficientOxygen())
+                {
+                    m_LastUpdateTime = currentTime;
+                    return;
+                }
 
+                var elapsedTime = Mathf.Max(0f, currentTime - m_LastUpdateTime);
                 var riskIncrease = elapsedTime * 60f;
 
                 m_RiskValue = Mathf.Min(m_RiskValue + riskIncrease, 100f);

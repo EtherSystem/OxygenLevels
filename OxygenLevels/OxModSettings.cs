@@ -155,9 +155,9 @@ namespace OxygenLevels
         public float InsuThreshold = 580f;
 
         [Name("Stamina recovery speed")]
-        [Description("Base: 0.1x. Lower values make stamina recover slower.")]
-        [Slider(0.1f, 10f, 100, NumberFormat = "{0:0.0}x")]
-        public float InsuStaminaMultiplier = 0.1f;
+        [Description("Base: 0.01x. Lower values make stamina recover slower.")]
+        [Slider(0.01f, 1f, 100, NumberFormat = "{0:0.00}x")]
+        public float InsuStaminaRecoveryMultiplier = 0.01f;
 
         [Name("Stamina consumption speed")]
         [Description("Base: 3x. Higher values make stamina drain faster.")]
@@ -280,7 +280,7 @@ namespace OxygenLevels
 
             // Insufficient O₂
             SetFieldVisible(nameof(InsuThreshold), InsufficientO2);
-            SetFieldVisible(nameof(InsuStaminaMultiplier), InsufficientO2);
+            SetFieldVisible(nameof(InsuStaminaRecoveryMultiplier), InsufficientO2);
             SetFieldVisible(nameof(InsuStaminaConsumptionMultiplier), InsufficientO2);
             SetFieldVisible(nameof(InsuMinFatigueBurnMultiplier), InsufficientO2);
             SetFieldVisible(nameof(InsuMaxFatigueBurnMultiplier), InsufficientO2);

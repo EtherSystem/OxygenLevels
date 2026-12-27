@@ -6,7 +6,7 @@ using OxygenLevels.Resources.Localization;
 using static OxygenLevels.Afflictions.AMS;
 using static OxygenLevels.Afflictions.AMSrisk;
 
-[assembly: MelonInfo(typeof(OxygenLevels.Core), "OxygenLevels", "2.0.0", "EtherSystem, Flower Field", null)]
+[assembly: MelonInfo(typeof(OxygenLevels.Core), "OxygenLevels", "2.0.1", "EtherSystem, Flower Field", null)]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace OxygenLevels
@@ -28,9 +28,9 @@ namespace OxygenLevels
         private const float DefaultAcclimatizationTimerHours = 24f;
         private const float CriticalAcclimatizedLossHoursAtDefaultTimer = 14f;
         private const float InsufficientAcclimatizedLossHoursAtDefaultTimer = 20f;
-        private const float AcclimatizationBaseDecayMultiplier = 2f;
-        private const float LowO2AcclimatizationDecayMultiplier = 8f;
-        private const float NormalO2AcclimatizationDecayMultiplier = 10f;
+        private const float CriticalO2AcclimatizationDecayRate = 1f;
+        private const float LowO2AcclimatizationDecayRate = 1.6f;
+        private const float NormalO2AcclimatizationDecayRate = 2f;
 
         public enum AltitudeState
         {
@@ -48,7 +48,9 @@ namespace OxygenLevels
 
         private float _lastOutdoorAltitude;
         private bool _hasLastOutdoorAltitude;
-        private float _defaultFireIgnitionTimeSeconds = -1f;
+        private FireManager? _fireManager;
+        private float _defaultFireIgnitionTimeSeconds;
+        private float _defaultWetFireIgnitionTimeSeconds;
 
         private float _amsRollTimerHours;
 
@@ -132,21 +134,19 @@ namespace OxygenLevels
 
             SaveDataManager.EnsureLoaded();
 
-            CacheDefaultFireIgnitionTime();
-
             if (!TryGetEffectiveAltitude(out float altitude)) return;
 
             currentState = GetAltitudeState(altitude);
 
             float gameHoursPassed = GetGameHoursPassed(realTimeElapsedSeconds);
             bool hasAMSRisk = HasAffliction<AMSriskAffliction>();
-            bool hasAMS = AMSAffliction.IsAMSActive || HasAffliction<AMSAffliction>();
+            bool hasAMS = HasAffliction<AMSAffliction>();
 
             UpdateAcclimatization(gameHoursPassed, hasAMSRisk, hasAMS);
             ApplyAltitudeEffects();
             SyncAfflictionRestForCureOverrides();
             UpdateAMSProgression(gameHoursPassed, hasAMSRisk, hasAMS);
-            UpdateAMSAudio(AMSAffliction.IsAMSActive || HasAffliction<AMSAffliction>());
+            UpdateAMSAudio(HasAffliction<AMSAffliction>());
             ApplyInsufficientOxygenWalkingEffects(realTimeElapsedSeconds);
         }
 
@@ -199,13 +199,15 @@ namespace OxygenLevels
             return tod != null ? tod.GetTODHours(realTimeElapsedSeconds) : 0f;
         }
 
-        private void CacheDefaultFireIgnitionTime()
+        private bool CacheFireManagerDefaults()
         {
-            if (_defaultFireIgnitionTimeSeconds >= 0f) return;
+            FireManager fireManager = GameManager.m_FireManager;
+            if (fireManager == null || fireManager == _fireManager) return false;
 
-            if (GameManager.m_FireManager == null) return;
-
-            _defaultFireIgnitionTimeSeconds = GameManager.m_FireManager.m_StartFireTimeSeconds;
+            _fireManager = fireManager;
+            _defaultFireIgnitionTimeSeconds = fireManager.m_StartFireTimeSeconds;
+            _defaultWetFireIgnitionTimeSeconds = fireManager.m_StartFireTimeSecondsWet;
+            return true;
         }
 
         private bool TryGetEffectiveAltitude(out float altitude)
@@ -264,7 +266,6 @@ namespace OxygenLevels
             _updateTimerSeconds = 0f;
             _lastOutdoorAltitude = 0f;
             _hasLastOutdoorAltitude = false;
-            _defaultFireIgnitionTimeSeconds = -1f;
             _amsRollTimerHours = 0f;
             _wasAnyAcclimatizedLastTick = false;
             _lastLoggedUnpreparedInsufficientExposure = false;
@@ -276,6 +277,8 @@ namespace OxygenLevels
 
         private void RestoreInstanceRuntimeStateFromLoadedSave()
         {
+            _wasAnyAcclimatizedLastTick = State.CriticalAcclimatized || State.InsufficientAcclimatized;
+
             if (State.HasLastKnownOutdoorAltitude)
             {
                 _lastOutdoorAltitude = State.LastKnownOutdoorAltitude;
@@ -328,7 +331,7 @@ namespace OxygenLevels
             {
                 case AltitudeState.HeavyWeakened:
                     UpdateCriticalAcclimatization(gameHoursPassed, requiredHours, blockGain);
-                    DecayInsufficientAcclimatization(gameHoursPassed);
+                    DecayInsufficientAcclimatization(gameHoursPassed, CriticalO2AcclimatizationDecayRate);
                     break;
 
                 case AltitudeState.TooWeak:
@@ -339,13 +342,13 @@ namespace OxygenLevels
                     break;
 
                 case AltitudeState.Weakened:
-                    DecayCriticalAcclimatization(gameHoursPassed, LowO2AcclimatizationDecayMultiplier);
-                    DecayInsufficientAcclimatization(gameHoursPassed, LowO2AcclimatizationDecayMultiplier);
+                    DecayCriticalAcclimatization(gameHoursPassed, LowO2AcclimatizationDecayRate);
+                    DecayInsufficientAcclimatization(gameHoursPassed, LowO2AcclimatizationDecayRate);
                     break;
 
                 default:
-                    DecayCriticalAcclimatization(gameHoursPassed, NormalO2AcclimatizationDecayMultiplier);
-                    DecayInsufficientAcclimatization(gameHoursPassed, NormalO2AcclimatizationDecayMultiplier);
+                    DecayCriticalAcclimatization(gameHoursPassed, NormalO2AcclimatizationDecayRate);
+                    DecayInsufficientAcclimatization(gameHoursPassed, NormalO2AcclimatizationDecayRate);
                     break;
             }
 
@@ -405,19 +408,19 @@ namespace OxygenLevels
             };
         }
 
-        private static void DecayCriticalAcclimatization(float gameHoursPassed, float decayMultiplier = 1f)
+        private static void DecayCriticalAcclimatization(float gameHoursPassed, float decayRate)
         {
             if (State.CriticalAcclimatizationHours <= 0f) return;
 
-            State.CriticalAcclimatizationHours -= gameHoursPassed * AcclimatizationBaseDecayMultiplier * decayMultiplier;
+            State.CriticalAcclimatizationHours -= gameHoursPassed * decayRate;
             State.CriticalAcclimatizationHours = Mathf.Max(0f, State.CriticalAcclimatizationHours);
         }
 
-        private static void DecayInsufficientAcclimatization(float gameHoursPassed, float decayMultiplier = 1f)
+        private static void DecayInsufficientAcclimatization(float gameHoursPassed, float decayRate)
         {
             if (State.InsufficientAcclimatizationHours <= 0f) return;
 
-            State.InsufficientAcclimatizationHours -= gameHoursPassed * AcclimatizationBaseDecayMultiplier * decayMultiplier;
+            State.InsufficientAcclimatizationHours -= gameHoursPassed * decayRate;
             State.InsufficientAcclimatizationHours = Mathf.Max(0f, State.InsufficientAcclimatizationHours);
         }
 
@@ -469,9 +472,15 @@ namespace OxygenLevels
             bool criticalAcclimatized = State.CriticalAcclimatized;
             bool insufficientAcclimatized = State.InsufficientAcclimatized;
 
+            bool fireManagerChanged = CacheFireManagerDefaults();
+            bool isFirstUpdate = _lastAppliedAltitudeState == (AltitudeState)(-1);
             bool shouldRefresh = currentState != _lastAppliedAltitudeState || criticalAcclimatized != _lastAppliedCriticalAcclimatized || insufficientAcclimatized != _lastAppliedInsufficientAcclimatized;
 
-            if (!shouldRefresh) return;
+            if (!shouldRefresh)
+            {
+                if (fireManagerChanged) ApplyRuntimeMultipliers(GetCurrentAltitudeEffectMultipliers());
+                return;
+            }
 
             _lastAppliedAltitudeState = currentState;
             _lastAppliedCriticalAcclimatized = criticalAcclimatized;
@@ -481,7 +490,9 @@ namespace OxygenLevels
 
             AltitudeEffectMultipliers multipliers = GetAltitudeEffectMultipliers(currentState, acclimatizedForCurrentAltitude);
 
-            ShowAltitudeStateWarning(currentState, acclimatizedForCurrentAltitude);
+            if (!isFirstUpdate || currentState != AltitudeState.Normal)
+                ShowAltitudeStateWarning(currentState, acclimatizedForCurrentAltitude);
+
             ApplyRuntimeMultipliers(multipliers);
         }
 
@@ -489,6 +500,7 @@ namespace OxygenLevels
         {
             return state switch
             {
+                AltitudeState.Weakened => State.CriticalAcclimatized,
                 AltitudeState.HeavyWeakened => State.CriticalAcclimatized,
                 AltitudeState.TooWeak => State.InsufficientAcclimatized,
                 _ => false
@@ -506,40 +518,52 @@ namespace OxygenLevels
 
         private static AltitudeEffectMultipliers GetAltitudeEffectMultipliers(AltitudeState state, bool acclimatized)
         {
+            OxModSettings options = Settings.options;
+
             return state switch
             {
                 AltitudeState.Weakened => new AltitudeEffectMultipliers(
-                    Settings.options.LowStaminaMultiplier,
-                    Settings.options.LowStaminaConsumptionMultiplier,
-                    Settings.options.LowMaxFatigueBurnMultiplier,
-                    Settings.options.LowMinFatigueBurnMultiplier,
-                    Settings.options.LowFireIgnitionMultiplier,
-                    Settings.options.LowSecondsBeforeRecovStamMultiplier,
-                    Settings.options.LowDysenteryRecoveryTimeMultiplier,
-                    Settings.options.LowFoodPoisoningRecoveryTimeMultiplier),
+                    EaseRecovery(options.LowStaminaMultiplier, acclimatized),
+                    EasePenalty(options.LowStaminaConsumptionMultiplier, acclimatized),
+                    EasePenalty(options.LowMaxFatigueBurnMultiplier, acclimatized),
+                    EasePenalty(options.LowMinFatigueBurnMultiplier, acclimatized),
+                    EasePenalty(options.LowFireIgnitionMultiplier, acclimatized),
+                    EasePenalty(options.LowSecondsBeforeRecovStamMultiplier, acclimatized),
+                    EasePenalty(options.LowDysenteryRecoveryTimeMultiplier, acclimatized),
+                    EasePenalty(options.LowFoodPoisoningRecoveryTimeMultiplier, acclimatized)),
 
                 AltitudeState.HeavyWeakened => new AltitudeEffectMultipliers(
-                    Settings.options.CritStaminaMultiplier * (acclimatized ? 1.5f : 1f),
-                    Settings.options.CritStaminaConsumptionMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.CritMaxFatigueBurnMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.CritMinFatigueBurnMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.CritFireIgnitionMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.CritSecondsBeforeRecovStamMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.CritDysenteryRecoveryTimeMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.CritFoodPoisoningRecoveryTimeMultiplier * (acclimatized ? 0.5f : 1f)),
+                    EaseRecovery(options.CritStaminaMultiplier, acclimatized),
+                    EasePenalty(options.CritStaminaConsumptionMultiplier, acclimatized),
+                    EasePenalty(options.CritMaxFatigueBurnMultiplier, acclimatized),
+                    EasePenalty(options.CritMinFatigueBurnMultiplier, acclimatized),
+                    EasePenalty(options.CritFireIgnitionMultiplier, acclimatized),
+                    EasePenalty(options.CritSecondsBeforeRecovStamMultiplier, acclimatized),
+                    EasePenalty(options.CritDysenteryRecoveryTimeMultiplier, acclimatized),
+                    EasePenalty(options.CritFoodPoisoningRecoveryTimeMultiplier, acclimatized)),
 
                 AltitudeState.TooWeak => new AltitudeEffectMultipliers(
-                    (Settings.options.InsuStaminaMultiplier / 10f) * (acclimatized ? 1.5f : 1f),
-                    Settings.options.InsuStaminaConsumptionMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.InsuMaxFatigueBurnMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.InsuMinFatigueBurnMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.InsuFireIgnitionMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.InsuSecondsBeforeRecovStamMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.InsuDysenteryRecoveryTimeMultiplier * (acclimatized ? 0.5f : 1f),
-                    Settings.options.InsuFoodPoisoningRecoveryTimeMultiplier * (acclimatized ? 0.5f : 1f)),
+                    EaseRecovery(options.InsuStaminaRecoveryMultiplier, acclimatized),
+                    EasePenalty(options.InsuStaminaConsumptionMultiplier, acclimatized),
+                    EasePenalty(options.InsuMaxFatigueBurnMultiplier, acclimatized),
+                    EasePenalty(options.InsuMinFatigueBurnMultiplier, acclimatized),
+                    EasePenalty(options.InsuFireIgnitionMultiplier, acclimatized),
+                    EasePenalty(options.InsuSecondsBeforeRecovStamMultiplier, acclimatized),
+                    EasePenalty(options.InsuDysenteryRecoveryTimeMultiplier, acclimatized),
+                    EasePenalty(options.InsuFoodPoisoningRecoveryTimeMultiplier, acclimatized)),
 
                 _ => AltitudeEffectMultipliers.Default
             };
+        }
+
+        private static float EaseRecovery(float multiplier, bool acclimatized)
+        {
+            return acclimatized ? Mathf.Min(1f, multiplier * 1.5f) : multiplier;
+        }
+
+        private static float EasePenalty(float multiplier, bool acclimatized)
+        {
+            return acclimatized ? Mathf.Max(1f, multiplier * 0.5f) : multiplier;
         }
 
         private static void ShowAltitudeStateWarning(AltitudeState state, bool acclimatized)
@@ -547,7 +571,7 @@ namespace OxygenLevels
             string? localizationKey = state switch
             {
                 AltitudeState.Normal => "GAMEPLAY_NormalizedWarning",
-                AltitudeState.Weakened => "GAMEPLAY_LowWarning",
+                AltitudeState.Weakened when !acclimatized => "GAMEPLAY_LowWarning",
                 AltitudeState.HeavyWeakened when !acclimatized => "GAMEPLAY_CriticalWarning",
                 AltitudeState.TooWeak when !acclimatized => "GAMEPLAY_InsufficientWarning",
                 _ => null
@@ -558,10 +582,10 @@ namespace OxygenLevels
 
         private void ApplyRuntimeMultipliers(AltitudeEffectMultipliers multipliers)
         {
-            if (GameManager.m_FireManager != null && _defaultFireIgnitionTimeSeconds >= 0f)
-            {
-                GameManager.m_FireManager.m_StartFireTimeSeconds = _defaultFireIgnitionTimeSeconds * multipliers.FireIgnition;
-            }
+            if (_fireManager == null) return;
+
+            _fireManager.m_StartFireTimeSeconds = _defaultFireIgnitionTimeSeconds * multipliers.FireIgnition;
+            _fireManager.m_StartFireTimeSecondsWet = _defaultWetFireIgnitionTimeSeconds * multipliers.FireIgnition;
         }
 
         private void UpdateAMSProgression(float gameHoursPassed, bool hadAMSRiskAtTickStart, bool hasAMS)
@@ -632,6 +656,13 @@ namespace OxygenLevels
             if (State.UnpreparedInsufficientO2Hours <= 0f)
             {
                 _lastLoggedUnpreparedInsufficientExposure = false;
+
+                if (hadAMSRiskAtTickStart)
+                {
+                    CureAMSAndAMSRisk();
+                    SaveDataManager.MarkDirtyAndQueueSurvivalSave();
+                }
+
                 return;
             }
 
@@ -647,6 +678,11 @@ namespace OxygenLevels
                 Log("Unprepared Insufficient O2 exposure recovered.");
                 SaveDataManager.MarkDirtyAndQueueSurvivalSave();
             }
+        }
+
+        internal static bool IsUnpreparedInInsufficientOxygen()
+        {
+            return currentState == AltitudeState.TooWeak && !State.CriticalAcclimatized;
         }
 
         internal static void OnAMSApplied()
@@ -682,8 +718,6 @@ namespace OxygenLevels
                 instance.ResetAMSAudio();
             }
 
-            ClearAMSCameraEffectsIfInactive();
-
             HUDMessage.AddMessage("AMS cured.", 5, false);
             Log("Debug command: AMS cured.");
             SaveDataManager.MarkDirtyAndQueueSurvivalSave();
@@ -702,8 +736,6 @@ namespace OxygenLevels
                 instance._amsRollTimerHours = 0f;
                 instance._lastLoggedUnpreparedInsufficientExposure = false;
             }
-
-            ClearAMSCameraEffectsIfInactive();
 
             HUDMessage.AddMessage("AMS Risk cured.", 5, false);
             Log("Debug command: AMS Risk cured.");
@@ -743,7 +775,7 @@ namespace OxygenLevels
         {
             float amsAppearanceThresholdHours = SuffocationThresholdHours * Settings.options.AMSAppeanceTime;
 
-            bool canRoll = currentState == AltitudeState.TooWeak && !State.CriticalAcclimatized && State.UnpreparedInsufficientO2Hours >= amsAppearanceThresholdHours && !AMSAffliction.IsAMSActive && !HasAffliction<AMSAffliction>();
+            bool canRoll = currentState == AltitudeState.TooWeak && !State.CriticalAcclimatized && State.UnpreparedInsufficientO2Hours >= amsAppearanceThresholdHours && !HasAffliction<AMSAffliction>();
 
             if (!canRoll)
             {
@@ -786,17 +818,6 @@ namespace OxygenLevels
             }
         }
 
-        private static void ClearAMSCameraEffectsIfInactive()
-        {
-            if (AMSAffliction.IsAMSActive || HasAffliction<AMSAffliction>() || HasAffliction<AMSriskAffliction>()) return;
-
-            var cameraStatus = GameManager.GetCameraStatusEffects();
-            if (cameraStatus == null) return;
-
-            cameraStatus.m_TriggerHeadachePulse = false;
-            cameraStatus.m_TriggerSuffocationPulse = false;
-        }
-
         private void UpdateAMSNeurologicalEffects()
         {
             if (!CanRunGameplayUpdate() || GameManager.m_IsPaused)
@@ -805,13 +826,12 @@ namespace OxygenLevels
                 return;
             }
 
-            bool hasAMS = AMSAffliction.IsAMSActive || HasAffliction<AMSAffliction>();
+            bool hasAMS = HasAffliction<AMSAffliction>();
             AMSriskAffliction? amsRisk = GetAffliction<AMSriskAffliction>();
 
             if (!hasAMS && amsRisk == null)
             {
                 ResetAMSNeurologicalEffects();
-                ClearAMSCameraEffectsIfInactive();
                 return;
             }
 
@@ -1206,7 +1226,7 @@ namespace OxygenLevels
 
         private static bool ShouldDisableNaturalConditionRecovery()
         {
-            return AMSAffliction.IsAMSActive || HasAffliction<AMSAffliction>();
+            return HasAffliction<AMSAffliction>();
         }
 
         private static bool ShouldApplyAltitudeStaminaEffects()
@@ -1542,7 +1562,7 @@ namespace OxygenLevels
 
                 State.HasDysenteryRestForCureOverride = true;
                 State.DysenteryRestForCureHours = __state.ModifiedRestForCure;
-                SaveDataManager.MarkDirtyAndQueueSurvivalSave();
+                SaveDataManager.MarkDirty();
             }
         }
 
@@ -1605,7 +1625,7 @@ namespace OxygenLevels
 
                 State.HasFoodPoisoningRestForCureOverride = true;
                 State.FoodPoisoningRestForCureHours = __state.ModifiedRestForCure;
-                SaveDataManager.MarkDirtyAndQueueSurvivalSave();
+                SaveDataManager.MarkDirty();
 
                 Log(
                     $"[FoodPoisoningPatch Postfix] FinalDuration:{finalDuration:0.###}h " +
@@ -1661,12 +1681,21 @@ namespace OxygenLevels
             }
         }
 
-        [HarmonyPatch(typeof(Condition), nameof(Condition.MaybeIncreaseConditionFromWillpower))]
-        internal static class Condition_MaybeIncreaseConditionFromWillpower
+        [HarmonyPatch(typeof(Condition), nameof(Condition.AddHealth), typeof(float), typeof(DamageSource), typeof(bool))]
+        internal static class Condition_AddHealth_WillpowerPatch
         {
-            private static bool Prefix()
+            private static bool Prefix(float hp, DamageSource cause)
             {
-                return !ShouldDisableNaturalConditionRecovery();
+                return cause != DamageSource.WillPower || hp <= 0f || !ShouldDisableNaturalConditionRecovery();
+            }
+        }
+
+        [HarmonyPatch(typeof(Condition), nameof(Condition.IsDegrading))]
+        internal static class Condition_IsDegrading_SleepRecoveryPatch
+        {
+            private static void Postfix(ref bool __result)
+            {
+                if (ShouldDisableNaturalConditionRecovery()) __result = true;
             }
         }
     }

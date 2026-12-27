@@ -39,7 +39,7 @@ namespace OxygenLevels.Patches
                 RefreshAltitudeHudLayout(label);
 
                 double now = GameManager.GetHighResolutionTimerManager().GetElapsedMinutes();
-                if (now - _lastUpdateMinutes < 0.1d)
+                if (Math.Abs(now - _lastUpdateMinutes) < 0.1d)
                     return;
 
                 label.text = GetAltitudeHudText();
