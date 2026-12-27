@@ -1,4 +1,3 @@
-
 # OxygenLevels
 
 OxygenLevels introduces altitude-based oxygen deprivation to The Long Dark.
@@ -26,7 +25,7 @@ All altitude state thresholds can be modified.
 Depending on altitude tier, the mod adjusts the following values:
 
 - Stamina regeneration rate
-- Stamina consumption while sprinting
+- Stamina consumption (sprinting, rope climbing, struggles...)
 - Fatigue increase while sprinting
 - Delay before stamina recovery
 - Fire starting duration
@@ -35,13 +34,13 @@ Depending on altitude tier, the mod adjusts the following values:
 
 Effects are modulated according to the altitude state, but are highly customizable.
 
-At extreme altitude, walking depletes endurance, and walking without endurance result in direct condition loss.
+At extreme altitude, walking depletes endurance, and walking without endurance results in direct condition loss.
 
 ### Acclimatization System
 
 Remaining at high altitude gradually builds acclimatization.
 
-Once fully acclimatized, penalties in critical states are partially reduced.
+Once acclimatized, altitude penalties are partially reduced at every oxygen level.
 
 Descending reduces acclimatization over time.
 
@@ -54,14 +53,18 @@ Spending extended time at extreme altitude **may** trigger:
 - **AMS Risk**
 - **AMS**
 
-Spending extrended time at lower altitude **will** cure the AMS.
+AMS Risk stops rising as soon as you leave Insufficient O₂.
+
+Once AMS has developed, spending extended time at lower altitude **will** cure it.
+
+Sleeping does not restore condition while you have AMS.
 
 Acclimatized players are protected from AMS onset.
 
 
 ## Planned Features (SoonTM trust)
 
-A Oxygen Mask / Oxygen Tank item is planned for a future update.
+An Oxygen Mask / Oxygen Tank item is planned for a future update.
 
 The goal is to allow players to temporarily mitigate altitude penalties.
 
@@ -83,6 +86,5 @@ If you notice inconsistencies or translation issues, feedback is welcome.
 
 
 1.  Install MelonLoader.
-2.  Install  [AfflictionComponent](https://github.com/TLD-Mods/AfflictionComponent),  [ModComponent](https://github.com/dommrogers/ModComponent)  and  [ModSettings](https://github.com/DigitalzombieTLD/ModSettings/).
+2.  Install  [AfflictionComponent](https://github.com/TLD-Mods/AfflictionComponent),  [ModComponent](https://github.com/dommrogers/ModComponent),  [ModData](https://github.com/dommrogers/ModData)  and  [ModSettings](https://github.com/DigitalzombieTLD/ModSettings/).
 3.  Place  `OxygenLevels.dll`  inside your Mods folder.
-
